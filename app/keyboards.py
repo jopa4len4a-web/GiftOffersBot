@@ -12,17 +12,16 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def seller_decision(offer_id: int, bot_username: str) -> InlineKeyboardMarkup:
-    username = bot_username.lstrip("@")
+def seller_decision(offer_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(
             text="Принять",
-            url=f"https://t.me/{username}?start=offer_accept_{offer_id}",
+            callback_data=f"offer:a:{offer_id}",
             style="success",
         ),
         InlineKeyboardButton(
             text="Отказаться",
-            url=f"https://t.me/{username}?start=offer_decline_{offer_id}",
+            callback_data=f"offer:d:{offer_id}",
             style="danger",
         ),
     ]])
