@@ -2,6 +2,7 @@ import logging
 import re
 from html import escape
 
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from telethon import TelegramClient, events, functions, types, utils
 
 from app import db
@@ -41,96 +42,38 @@ class BusinessCallbackService:
     async def start(self) -> None:
         self.client.add_event_handler(self.handle_update, events.Raw)
 
-    async def _connection_dc(self, connection_id: str) -> int:
-        cached = self._dc_cache.get(connection_id)
-        if cached:
-            return cached
-
-        result = await self.client(
-            functions.account.GetBotBusinessConnectionRequest(
-                connection_id=connection_id
-            )
-        )
-        connection = None
-        for update in getattr(result, "updates", []):
-            if isinstance(update, types.UpdateBotBusinessConnect):
-                connection = update.connection
-                break
-
-        if not connection or not getattr(connection, "dc_id", None):
-            raise RuntimeError(
-                f"Telegram did not return a DC for Business connection {connection_id}"
-            )
-
-        self._dc_cache[connection_id] = connection.dc_id
-        return connection.dc_id
-
     async def _edit_business_message(
         self,
         update: types.UpdateBusinessBotCallbackQuery,
         offer,
         action: str,
     ) -> None:
-        connection_id = update.connection_id
-        dc_id = await self._connection_dc(connection_id)
-        peer = await self.client.get_input_entity(update.message.peer_id)
-
-        markup = None
         if action == "a":
             text = accepted_text(offer)
-            # Some deployed Telethon builds do not expose this TL constructor.
-            # Keep the offer update reliable and leave the gift URL clickable
-            # in the message body when an inline URL button cannot be built.
-            url_button_type = getattr(types, "KeyboardButtonUrl", None)
-            if url_button_type is not None:
-                markup = types.ReplyInlineMarkup(
-                    rows=[
-                        types.KeyboardButtonRow(
-                            buttons=[
-                                url_button_type(
-                                    text="Открыть подарок в Telegram",
-                                    url=offer["gift_url"],
-                                )
-                            ]
+            markup = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="Открыть подарок в Telegram",
+                            url=offer["gift_url"],
                         )
                     ]
-                )
-            else:
-                text += f"\n\nОткрыть подарок в Telegram: {offer['gift_url']}"
-                log.warning(
-                    "Telethon has no KeyboardButtonUrl constructor; "
-                    "using a clickable gift URL in the message text for offer %s",
-                    offer["id"],
-                )
+                ]
+            )
         else:
             text = declined_text(offer)
+            markup = None
 
-        request = functions.messages.EditMessageRequest(
-            peer=peer,
-            id=update.message.id,
-            message=text,
-            no_webpage=True,
+        # Use the Bot API Business edit method for the URL keyboard.
+        # This avoids relying on Telethon's generated KeyboardButtonUrl TL type.
+        await self.bot.edit_message_text(
+            chat_id=offer["seller_chat_id"],
+            message_id=update.message.id,
+            business_connection_id=update.connection_id,
+            text=text,
             reply_markup=markup,
+            disable_web_page_preview=True,
         )
-        wrapped = functions.InvokeWithBusinessConnectionRequest(
-            connection_id=connection_id,
-            query=request,
-        )
-
-        # ExportAuthorizationRequest rejects exporting to the DC the client
-        # is already connected to. Reuse the primary sender in that case.
-        current_dc_id = getattr(self.client.session, "dc_id", None)
-        borrowed_sender = dc_id != current_dc_id
-        sender = (
-            await self.client._borrow_exported_sender(dc_id)
-            if borrowed_sender
-            else self.client._sender
-        )
-        try:
-            await self.client._call(sender, wrapped)
-        finally:
-            if borrowed_sender:
-                await self.client._return_exported_sender(sender)
 
     async def _answer(self, query_id: int, message: str, alert: bool = False) -> None:
         await self.client(
