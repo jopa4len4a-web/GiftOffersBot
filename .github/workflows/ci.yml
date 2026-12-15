@@ -14,5 +14,5 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m compileall -q app
-      - run: BOT_TOKEN=123456:placeholder python -c "import app.handlers"
+      - run: BOT_TOKEN=123456:placeholder python -c "import app.handlers; import app.business_callbacks"
       - run: PYTHONPATH=. BOT_TOKEN=123456:placeholder pytest -q
