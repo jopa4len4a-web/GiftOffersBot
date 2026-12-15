@@ -334,10 +334,10 @@ async def seller_decision_callback(callback: CallbackQuery):
         await callback.bot.send_message(
             callback.from_user.id,
             (
-                f"<b>Передача подарка · оффер №{offer_id}</b>\\n\\n"
-                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\\n"
+                f"<b>Передача подарка · оффер №{offer_id}</b>\n\n"
+                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\n"
                 f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
-                f"(@{escape(updated_offer['recipient_username'])})\\n\\n"
+                f"(@{escape(updated_offer['recipient_username'])})\n\n"
                 "Нажмите кнопку, чтобы открыть страницу подарка в Telegram. "
                 "Завершите передачу в самом Telegram. Бот не выполняет перевод автоматически."
             ),
