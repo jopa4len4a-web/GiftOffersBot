@@ -163,7 +163,7 @@ async def create_offer_cmd(message: Message):
     )
 
     if len(accounts) > 1:
-        async with await db.connect() as conn:
+        async with db.connect() as conn:
             await conn.execute(
                 "UPDATE offers SET status='draft' WHERE id=?",
                 (offer_id,),
