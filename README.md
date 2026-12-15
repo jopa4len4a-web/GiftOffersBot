@@ -8,7 +8,7 @@ Telegram bot for coordinating gift offers through Telegram Business (Secretary M
 - The bot records incoming private chats that are visible through the buyer's Business connection.
 - /bg gift-link stars @seller sends the offer on behalf of the buyer's connected Telegram account, with Accept / Decline buttons.
 - The offer contains Accept / Decline URL buttons. Tapping one opens the bot chat with a one-time-style offer action link; the seller must start the bot if they have not used it before. The bot checks the Telegram user ID against the intended seller before changing the status.
-- After acceptance, the seller receives a follow-up message on behalf of the buyer with the gift link.
+- After acceptance, the seller receives a confirmation in the bot chat with a button opening the gift page in Telegram.
 - Moderators can verify receipt and manually record a Stars payout.
 
 ## Telegram Business requirements and limits
