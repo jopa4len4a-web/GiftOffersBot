@@ -103,7 +103,7 @@ async def start(message: Message):
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) == 2:
         payload = parts[1].strip()
-        match = re.fullmatch(r"offer_(accept|decline)_(\\d+)", payload)
+        match = re.fullmatch(r"offer_(accept|decline)_(\d+)", payload)
         if match:
             await process_seller_decision(
                 message, match.group(1), int(match.group(2))
@@ -381,10 +381,10 @@ async def process_seller_decision(message: Message, action: str, offer_id: int):
     if action == "accept":
         await message.answer(
             (
-                f"<b>Оффер №{offer_id} принят</b>\\n\\n"
-                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\\n"
+                f"<b>Оффер №{offer_id} принят</b>\n\n"
+                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\n"
                 f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
-                f"(@{escape(updated_offer['recipient_username'])})\\n\\n"
+                f"(@{escape(updated_offer['recipient_username'])})\n\n"
                 "Откройте страницу подарка и выполните передачу вручную в Telegram."
             ),
             reply_markup=transfer_keyboard(updated_offer["gift_url"]),
