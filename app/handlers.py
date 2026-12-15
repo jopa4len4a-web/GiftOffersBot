@@ -1,4 +1,5 @@
 import re
+from html import escape
 from aiogram import Router, F
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery
@@ -6,7 +7,7 @@ from aiogram.exceptions import TelegramBadRequest
 
 from app.config import settings
 from app import db
-from app.keyboards import main_menu, seller_decision, account_picker, admin_actions
+from app.keyboards import main_menu, seller_decision, account_picker, admin_actions, offer_recipient_picker
 
 router = Router()
 GIFT_RE = re.compile(r"^https?://t\.me/nft/[A-Za-z0-9_-]+/?$")
@@ -22,8 +23,8 @@ def offer_text(offer, heading: str = "Предложение обмена") -> s
         f"<b>{heading} №{offer['id']}</b>\n\n"
         f"Подарок: <a href=\"{offer['gift_url']}\">открыть в Telegram</a>\n"
         f"Вознаграждение: <b>{offer['stars']} Stars</b>\n"
-        f"Получатель подарка: <b>{offer['recipient_label']}</b> "
-        f"(@{offer['recipient_username']})\n\n"
+        f"Получатель подарка: <b>{escape(offer['recipient_label'])}</b> "
+        f"(@{escape(offer['recipient_username'])})\n\n"
         "Важно: это предложение от пользователя, а не системное уведомление Telegram. "
         "Передача подарка и выплата выполняются отдельно. Не передавайте коды входа или пароли."
     )
@@ -106,22 +107,19 @@ async def create_offer_cmd(message: Message):
             "Попроси его открыть бота и нажать /start, затем повтори команду."
         )
         return
-    # Default recipient is used for the command; user can change it from the account menu.
     recipient = next((a for a in accounts if a["is_default"]), accounts[0])
     offer_id = await db.create_offer(message.from_user.id, seller, parts[1], stars, recipient)
-    offer = await db.get_offer(offer_id)
-    try:
-        await message.bot.send_message(
-            seller["telegram_id"],
-            offer_text(offer, "Новое предложение"),
-            reply_markup=seller_decision(offer_id),
-            disable_web_page_preview=True,
+    if len(accounts) > 1:
+        # Keep the offer as a draft until the buyer explicitly selects the recipient.
+        async with await db.connect() as conn:
+            await conn.execute("UPDATE offers SET status='draft' WHERE id=?", (offer_id,))
+            await conn.commit()
+        await message.answer(
+            f"Оффер №{offer_id}: выбери аккаунт, который должен получить подарок.",
+            reply_markup=offer_recipient_picker(offer_id, accounts),
         )
-    except TelegramBadRequest:
-        await db.change_status(offer_id, message.from_user.id, ("pending",), "cancelled", "delivery_failed")
-        await message.answer("Не удалось доставить оффер продавцу. Заявка отменена.")
         return
-    await message.answer(f"Оффер №{offer_id} отправлен продавцу. Получатель: @{recipient['username']}.")
+    await deliver_offer(message, offer_id, seller["telegram_id"])
 
 
 @router.callback_query(F.data.startswith("menu:"))
@@ -279,3 +277,35 @@ async def moderator_status_command(message: Message, target: str):
     else:
         ok = await db.change_status(offer_id, message.from_user.id, ("received",), "paid", "moderator_marked_manual_payout")
     await message.answer("Статус обновлён." if ok else "Заявка не найдена или имеет неподходящий статус.")
+
+\n\nasync def deliver_offer(message: Message, offer_id: int, seller_id: int):
+    offer = await db.get_offer(offer_id)
+    try:
+        await message.bot.send_message(
+            seller_id, offer_text(offer, "Новое предложение"),
+            reply_markup=seller_decision(offer_id), disable_web_page_preview=True,
+        )
+    except TelegramBadRequest:
+        await db.change_status(offer_id, message.from_user.id, ("pending",), "cancelled", "delivery_failed")
+        await message.answer("Не удалось доставить оффер продавцу. Заявка отменена.")
+        return
+    await message.answer(
+        f"Оффер №{offer_id} отправлен продавцу. Получатель: @{offer['recipient_username']}."
+    )
+
+
+@router.callback_query(F.data.startswith("offerrecipient:"))
+async def choose_offer_recipient(callback: CallbackQuery):
+    _, raw_offer_id, raw_account_id = callback.data.split(":")
+    offer_id, account_id = int(raw_offer_id), int(raw_account_id)
+    offer = await db.get_offer(offer_id)
+    if not offer or offer["buyer_id"] != callback.from_user.id:
+        await callback.answer("Это не ваша заявка.", show_alert=True)
+        return
+    ok = await db.set_offer_recipient(offer_id, callback.from_user.id, account_id)
+    if not ok:
+        await callback.answer("Заявка уже обработана или аккаунт не найден.", show_alert=True)
+        return
+    await callback.answer("Получатель выбран.")
+    await callback.message.edit_text(f"Получатель выбран для оффера №{offer_id}. Отправляю продавцу…")
+    await deliver_offer(callback.message, offer_id, offer["seller_id"])
