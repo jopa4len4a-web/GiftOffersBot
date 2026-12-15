@@ -1,4 +1,4 @@
-import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 import aiosqlite
 
@@ -53,22 +53,23 @@ CREATE TABLE IF NOT EXISTS offer_events (
 """
 
 
-async def connect() -> aiosqlite.Connection:
-    db = await aiosqlite.connect(settings.database_path)
-    db.row_factory = aiosqlite.Row
-    await db.execute("PRAGMA foreign_keys = ON")
-    return db
+@asynccontextmanager
+async def connect():
+    async with aiosqlite.connect(settings.database_path) as connection:
+        connection.row_factory = aiosqlite.Row
+        await connection.execute("PRAGMA foreign_keys = ON")
+        yield connection
 
 
 async def init_db() -> None:
     Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
-    async with await connect() as db:
+    async with connect() as db:
         await db.executescript(SCHEMA)
         await db.commit()
 
 
 async def upsert_user(telegram_id: int, username: str | None, first_name: str | None) -> None:
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute(
             """INSERT INTO users(telegram_id, username, first_name) VALUES(?,?,?)
             ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,
@@ -79,13 +80,13 @@ async def upsert_user(telegram_id: int, username: str | None, first_name: str | 
 
 
 async def get_user_by_username(username: str):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute("SELECT * FROM users WHERE lower(username)=?", (username.lstrip("@").lower(),))
         return await cur.fetchone()
 
 
 async def add_account(owner_id: int, username: str, label: str) -> int:
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute("SELECT COUNT(*) AS n FROM recipient_accounts WHERE owner_id=?", (owner_id,))
         count = (await cur.fetchone())["n"]
         cur = await db.execute(
@@ -97,7 +98,7 @@ async def add_account(owner_id: int, username: str, label: str) -> int:
 
 
 async def list_accounts(owner_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT * FROM recipient_accounts WHERE owner_id=? ORDER BY is_default DESC, id",
             (owner_id,),
@@ -106,7 +107,7 @@ async def list_accounts(owner_id: int):
 
 
 async def delete_account(owner_id: int, account_id: int) -> bool:
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "DELETE FROM recipient_accounts WHERE owner_id=? AND id=?",
             (owner_id, account_id),
@@ -125,7 +126,7 @@ async def delete_account(owner_id: int, account_id: int) -> bool:
 
 
 async def set_default_account(owner_id: int, account_id: int) -> bool:
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT id FROM recipient_accounts WHERE owner_id=? AND id=?", (owner_id, account_id)
         )
@@ -138,7 +139,7 @@ async def set_default_account(owner_id: int, account_id: int) -> bool:
 
 
 async def create_offer(buyer_id: int, seller, gift_url: str, stars: int, recipient) -> int:
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             """INSERT INTO offers(buyer_id,seller_id,seller_username,gift_url,stars,
             recipient_username,recipient_label) VALUES(?,?,?,?,?,?,?)""",
@@ -156,13 +157,13 @@ async def create_offer(buyer_id: int, seller, gift_url: str, stars: int, recipie
 
 
 async def get_offer(offer_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute("SELECT * FROM offers WHERE id=?", (offer_id,))
         return await cur.fetchone()
 
 
 async def set_offer_recipient(offer_id: int, owner_id: int, account_id: int) -> bool:
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             """SELECT username,label FROM recipient_accounts
             WHERE id=? AND owner_id=?""", (account_id, owner_id)
@@ -187,7 +188,7 @@ async def set_offer_recipient(offer_id: int, owner_id: int, account_id: int) -> 
 async def change_status(offer_id: int, actor_id: int, expected: tuple[str, ...],
                         target: str, event: str, note: str | None = None) -> bool:
     placeholders = ",".join("?" for _ in expected)
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             f"""UPDATE offers SET status=?, updated_at=CURRENT_TIMESTAMP,
             accepted_at=CASE WHEN ?='accepted' THEN CURRENT_TIMESTAMP ELSE accepted_at END,
@@ -209,7 +210,7 @@ async def change_status(offer_id: int, actor_id: int, expected: tuple[str, ...],
 
 
 async def list_offers(status: str | None = None, limit: int = 20):
-    async with await connect() as db:
+    async with connect() as db:
         if status:
             cur = await db.execute(
                 "SELECT * FROM offers WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit)
@@ -220,7 +221,7 @@ async def list_offers(status: str | None = None, limit: int = 20):
 
 
 async def list_user_offers(user_id: int, limit: int = 10):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT * FROM offers WHERE buyer_id=? OR seller_id=? ORDER BY id DESC LIMIT ?",
             (user_id, user_id, limit),
