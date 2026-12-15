@@ -312,3 +312,20 @@ async def choose_offer_recipient(callback: CallbackQuery):
     await callback.answer("Получатель выбран.")
     await callback.message.edit_text(f"Получатель выбран для оффера №{offer_id}. Отправляю продавцу…")
     await deliver_offer(callback.message, offer_id, offer["seller_id"])
+
+
+@router.message(Command("cancel"))
+async def cancel_cmd(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("Доступ запрещён.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /cancel ID")
+        return
+    offer_id = int(parts[1])
+    ok = await db.change_status(
+        offer_id, message.from_user.id, ("pending", "accepted", "received"),
+        "cancelled", "moderator_cancelled",
+    )
+    await message.answer("Заявка отменена." if ok else "Заявка не найдена или уже завершена.")
