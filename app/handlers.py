@@ -190,7 +190,7 @@ async def deliver_offer(message: Message, offer_id: int, seller_id: int):
     except TelegramBadRequest:
         await db.change_status(
             offer_id,
-            message.from_user.id,
+            offer["buyer_id"],
             ("pending",),
             "cancelled",
             "delivery_failed",
