@@ -385,7 +385,14 @@ async def process_seller_decision(message: Message, action: str, offer_id: int):
                 f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\n"
                 f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
                 f"(@{escape(updated_offer['recipient_username'])})\n\n"
-                "Откройте страницу подарка и выполните передачу вручную в Telegram."
+                "<b>Как передать подарок</b>\n"
+                "1. Нажмите «Открыть подарок в Telegram».\n"
+                "2. На странице подарка откройте меню (⋯).\n"
+                "3. Выберите «Передать» или «Передать другому».\n"
+                "4. Выберите получателя: <b>"
+                f"@{escape(updated_offer['recipient_username'])}</b>.\n"
+                "5. Проверьте получателя и подтвердите передачу в самом Telegram.\n\n"
+                "Если пункта передачи нет, подарок пока нельзя передать: проверьте ограничения и условия Telegram."
             ),
             reply_markup=transfer_keyboard(updated_offer["gift_url"]),
             disable_web_page_preview=True,
