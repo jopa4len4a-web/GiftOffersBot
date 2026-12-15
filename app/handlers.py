@@ -38,6 +38,61 @@ def offer_text(offer, heading: str = "Предложение обмена") -> s
     )
 
 
+@router.business_connection()
+async def business_connection_update(connection):
+    owner = connection.user
+    await db.upsert_user(owner.id, owner.username, owner.first_name)
+    rights = connection.rights
+    await db.save_business_connection(
+        owner.id,
+        connection.id,
+        connection.is_enabled,
+        bool(rights and rights.can_reply),
+    )
+
+
+@router.business_message()
+async def business_message_update(message: Message):
+    connection_id = message.business_connection_id
+    sender = message.from_user
+    if not connection_id or not sender or message.chat.type != "private":
+        return
+
+    owner_row = await db.get_business_owner_by_connection(connection_id)
+    if not owner_row or sender.id == owner_row["owner_id"]:
+        return
+
+    await db.upsert_user(sender.id, sender.username, sender.first_name)
+    await db.save_business_chat(
+        owner_row["owner_id"],
+        message.chat.id,
+        sender.id,
+        sender.username,
+        int(message.date.timestamp()),
+    )
+
+
+@router.message(Command("business"))
+async def business_status_cmd(message: Message):
+    connection = await db.get_business_connection(message.from_user.id)
+    if not connection or not connection["is_enabled"]:
+        await message.answer(
+            "Secretary Mode не подключён. Включи Business Mode для бота в @BotFather, "
+            "затем в Telegram открой Настройки → Telegram для бизнеса → Чат-боты "
+            "и подключи этого бота с доступом к нужным личным чатам."
+        )
+    elif not connection["can_reply"]:
+        await message.answer(
+            "Аккаунт подключён, но у бота нет права отвечать. "
+            "Переподключи его с разрешением отправлять сообщения."
+        )
+    else:
+        await message.answer(
+            "Secretary Mode подключён. Бот может отправлять офферы только в личные чаты, "
+            "которые доступны в настройках подключения и где недавно было входящее сообщение."
+        )
+
+
 @router.message(CommandStart())
 async def start(message: Message):
     await db.upsert_user(
@@ -64,8 +119,8 @@ async def help_cmd(message: Message):
         "/delaccount ID — удалить аккаунт\n"
         "/admin — очередь модерации\n"
         "/cancel ID — отменить неоплаченную заявку (модератор)\n\n"
-        "Продавец должен предварительно запустить этого бота. "
-        "Бот не входит в аккаунты и не переводит подарки/Stars."
+        "Для отправки офферов от имени твоего аккаунта подключи Secretary Mode и проверь /business. "
+        "Оффер можно отправить только в доступный чат с недавним входящим сообщением."
     )
 
 
@@ -144,14 +199,21 @@ async def create_offer_cmd(message: Message):
         )
         return
 
-    seller = await db.get_user_by_username(parts[3])
+    connection = await db.get_business_connection(message.from_user.id)
+    if not connection or not connection["is_enabled"] or not connection["can_reply"]:
+        await message.answer("Сначала подключи Secretary Mode и выдай право отвечать. Статус: /business")
+        return
+
+    seller = await db.get_business_chat_by_username(message.from_user.id, parts[3])
     if not seller:
         await message.answer(
-            f"Пользователь {parts[3]} ещё не запускал этого бота. "
-            "Попроси его открыть бота и нажать /start, затем повтори команду."
+            f"Не нашёл доступный чат с {parts[3]}. Открой личный чат с продавцом, "
+            "получи от него новое сообщение и проверь, что этот чат разрешён в настройках "
+            "Telegram Business. Telegram ограничивает отправку через Business API чатами "
+            "с недавней входящей активностью."
         )
         return
-    if seller["telegram_id"] == message.from_user.id:
+    if seller["user_id"] == message.from_user.id:
         await message.answer("Нельзя отправить предложение самому себе.")
         return
 
@@ -176,17 +238,18 @@ async def create_offer_cmd(message: Message):
         )
         return
 
-    await deliver_offer(message, offer_id, seller["telegram_id"])
+    await deliver_offer(message, offer_id, seller["chat_id"], seller["connection_id"])
 
 
-async def deliver_offer(message: Message, offer_id: int, seller_id: int):
+async def deliver_offer(message: Message, offer_id: int, seller_chat_id: int, connection_id: str):
     offer = await db.get_offer(offer_id)
     try:
         await message.bot.send_message(
-            seller_id,
-            offer_text(offer, "Новое предложение"),
+            chat_id=seller_chat_id,
+            text=offer_text(offer, "Покупатель отправил оффер"),
             reply_markup=seller_decision(offer_id),
             disable_web_page_preview=True,
+            business_connection_id=connection_id,
         )
     except TelegramBadRequest:
         await db.change_status(
@@ -200,7 +263,7 @@ async def deliver_offer(message: Message, offer_id: int, seller_id: int):
         return
 
     await message.answer(
-        f"Оффер №{offer_id} отправлен продавцу. "
+        f"Оффер №{offer_id} отправлен продавцу от имени твоего Telegram-аккаунта. "
         f"Получатель: @{escape(offer['recipient_username'])}."
     )
 
@@ -275,7 +338,7 @@ async def choose_offer_recipient(callback: CallbackQuery):
     await callback.message.edit_text(
         f"Получатель выбран для оффера №{offer_id}. Отправляю продавцу…"
     )
-    await deliver_offer(callback.message, offer_id, offer["seller_id"])
+    await deliver_offer(callback.message, offer_id, offer["seller_chat_id"], offer["business_connection_id"])
 
 
 @router.callback_query(F.data.startswith("offer:"))
@@ -283,7 +346,13 @@ async def seller_decision_callback(callback: CallbackQuery):
     _, action, raw_id = callback.data.split(":")
     offer_id = int(raw_id)
     offer = await db.get_offer(offer_id)
-    if not offer or offer["seller_id"] != callback.from_user.id:
+    if (
+        not offer
+        or offer["seller_user_id"] != callback.from_user.id
+        or not callback.message
+        or callback.message.chat.id != offer["seller_chat_id"]
+        or callback.message.business_connection_id != offer["business_connection_id"]
+    ):
         await callback.answer("Это предложение адресовано не вам.", show_alert=True)
         return
 
@@ -319,7 +388,12 @@ async def seller_decision_callback(callback: CallbackQuery):
     if not ok:
         return
 
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.bot.edit_message_reply_markup(
+        chat_id=offer["seller_chat_id"],
+        message_id=callback.message.message_id,
+        business_connection_id=offer["business_connection_id"],
+        reply_markup=None,
+    )
     updated_offer = await db.get_offer(offer_id)
 
     try:
@@ -332,17 +406,17 @@ async def seller_decision_callback(callback: CallbackQuery):
 
     if action == "accept":
         await callback.bot.send_message(
-            callback.from_user.id,
-            (
-                f"<b>Передача подарка · оффер №{offer_id}</b>\n\n"
+            chat_id=updated_offer["seller_chat_id"],
+            text=(
+                f"<b>Оффер №{offer_id} принят</b>\n\n"
                 f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\n"
                 f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
                 f"(@{escape(updated_offer['recipient_username'])})\n\n"
-                "Нажмите кнопку, чтобы открыть страницу подарка в Telegram. "
-                "Завершите передачу в самом Telegram. Бот не выполняет перевод автоматически."
+                "Передача выполняется вручную в Telegram."
             ),
             reply_markup=transfer_keyboard(updated_offer["gift_url"]),
             disable_web_page_preview=True,
+            business_connection_id=updated_offer["business_connection_id"],
         )
 
     for admin_id in settings.admins:
