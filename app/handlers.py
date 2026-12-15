@@ -60,6 +60,9 @@ async def add_account_cmd(message: Message):
         await message.answer("Формат: /addaccount @username Название")
         return
     await db.upsert_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
+    if not 1 <= len(parts[2].strip()) <= 50:
+        await message.answer("Название должно содержать от 1 до 50 символов.")
+        return
     account_id = await db.add_account(message.from_user.id, parts[1], parts[2])
     await message.answer(f"Аккаунт добавлен: #{account_id}. Это метка получателя; владение аккаунтом бот не проверяет.")
 
@@ -72,7 +75,7 @@ async def accounts_cmd(message: Message):
         return
     lines = ["<b>Аккаунты-получатели</b>"]
     for a in accounts:
-        lines.append(f"#{a['id']} — {a['label']} (@{a['username']})" + (" · по умолчанию" if a["is_default"] else ""))
+        lines.append(f"#{a['id']} — {escape(a['label'])} (@{escape(a['username'])})" + (" · по умолчанию" if a["is_default"] else ""))
     await message.answer("\n".join(lines), reply_markup=account_picker(accounts, "account:default:"))
 
 
@@ -178,7 +181,7 @@ async def seller_decision_callback(callback: CallbackQuery):
         for admin_id in settings.admins:
             try:
                 await callback.bot.send_message(
-                    admin_id, offer_text(buyer, f"Оффер №{offer_id}: принято"),
+                    admin_id, offer_text(buyer, f"Оффер №{offer_id}: {buyer['status']}"),
                     reply_markup=admin_actions(offer_id, buyer["status"]),
                     disable_web_page_preview=True,
                 )
