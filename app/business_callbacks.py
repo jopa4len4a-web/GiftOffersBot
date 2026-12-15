@@ -1,7 +1,6 @@
 import logging
 import re
 from html import escape
-from pathlib import Path
 
 from telethon import TelegramClient, events, functions, types, utils
 
