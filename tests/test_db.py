@@ -39,7 +39,7 @@ async def test_offer_lifecycle_and_audit(test_database):
     assert offer["received_at"] is not None
     assert offer["paid_at"] is not None
 
-    async with await db.connect() as conn:
+    async with db.connect() as conn:
         cursor = await conn.execute(
             "SELECT COUNT(*) AS n FROM offer_events WHERE offer_id=?", (offer_id,)
         )
@@ -62,7 +62,7 @@ async def test_recipient_selection_is_scoped_to_owner(test_database):
     offer_id = await db.create_offer(
         2001, seller, "https://t.me/nft/TestGift", 250, own_account
     )
-    async with await db.connect() as conn:
+    async with db.connect() as conn:
         await conn.execute("UPDATE offers SET status='draft' WHERE id=?", (offer_id,))
         await conn.commit()
 
