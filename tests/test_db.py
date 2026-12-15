@@ -27,6 +27,7 @@ async def test_offer_lifecycle_and_audit(test_database):
     await db.add_account(1001, "@receiver", "Main account")
     account = (await db.list_accounts(1001))[0]
     offer_id = await db.create_offer(1001, seller, "https://t.me/nft/TestGift", 1500, account)
+    await db.save_offer_message(offer_id, 54321)
     assert await db.change_status(offer_id, 1002, ("pending",), "accepted", "seller_accepted")
     assert await db.change_status(offer_id, 9001, ("accepted",), "received", "moderator_verified_receipt")
     assert await db.change_status(offer_id, 9001, ("received",), "paid", "moderator_marked_manual_payout")
@@ -37,6 +38,7 @@ async def test_offer_lifecycle_and_audit(test_database):
     assert offer["paid_at"] is not None
     assert offer["business_connection_id"] == "connection-test"
     assert offer["seller_chat_id"] == 1002
+    assert offer["seller_message_id"] == 54321
     async with db.connect() as conn:
         cursor = await conn.execute("SELECT COUNT(*) AS n FROM offer_events WHERE offer_id=?", (offer_id,))
         assert (await cursor.fetchone())["n"] == 4
