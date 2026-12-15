@@ -10,15 +10,15 @@ from app.keyboards import admin_actions
 
 
 log = logging.getLogger(__name__)
-CALLBACK_RE = re.compile(rb"^offer:([ad]):(\\d+)$")
+CALLBACK_RE = re.compile(rb"^offer:([ad]):(\d+)$")
 
 
 def accepted_text(offer) -> str:
     return (
-        f"Предложение №{offer['id']} принято.\\n\\n"
-        f"Подарок: {offer['gift_url']}\\n"
+        f"Предложение №{offer['id']} принято.\n\n"
+        f"Подарок: {offer['gift_url']}\n"
         f"Получатель: @{offer['recipient_username']} "
-        f"({offer['recipient_label']})\\n\\n"
+        f"({offer['recipient_label']})\n\n"
         "Дальше продавец должен открыть подарок в Telegram и проверить, "
         "доступна ли для него передача. Само нажатие кнопки не передаёт подарок "
         "и не списывает Stars."
@@ -27,7 +27,7 @@ def accepted_text(offer) -> str:
 
 def declined_text(offer) -> str:
     return (
-        f"Предложение №{offer['id']} отклонено продавцом.\\n"
+        f"Предложение №{offer['id']} отклонено продавцом.\n"
         "Дальнейшие действия по этой заявке не выполняются."
     )
 
@@ -96,7 +96,7 @@ class BusinessCallbackService:
                     ]
                 )
             else:
-                text += f"\\n\\nОткрыть подарок в Telegram: {offer['gift_url']}"
+                text += f"\n\nОткрыть подарок в Telegram: {offer['gift_url']}"
                 log.warning(
                     "Telethon has no KeyboardButtonUrl constructor; "
                     "using a clickable gift URL in the message text for offer %s",
@@ -197,8 +197,8 @@ class BusinessCallbackService:
                     await self.bot.send_message(
                         admin_id,
                         (
-                            f"<b>Оффер №{offer_id}: {escape(target)}</b>\\n\\n"
-                            f"Stars: <b>{offer['stars']}</b>\\n"
+                            f"<b>Оффер №{offer_id}: {escape(target)}</b>\n\n"
+                            f"Stars: <b>{offer['stars']}</b>\n"
                             f"Продавец: <code>{offer['seller_user_id']}</code>"
                         ),
                         reply_markup=admin_actions(offer_id, target),
