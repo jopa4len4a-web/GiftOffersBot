@@ -15,7 +15,6 @@ from app.keyboards import (
     main_menu,
     offer_recipient_picker,
     seller_decision,
-    transfer_keyboard,
 )
 
 router = Router()
@@ -101,16 +100,6 @@ async def start(message: Message):
         message.from_user.username,
         message.from_user.first_name,
     )
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) == 2:
-        payload = parts[1].strip()
-        match = re.fullmatch(r"offer_(accept|decline)_(\d+)", payload)
-        if match:
-            await process_seller_decision(
-                message, match.group(1), int(match.group(2))
-            )
-            return
-
     await message.answer(
         "Привет. Здесь можно согласовать предложение по Telegram-подарку "
         "и отслеживать его статус.\n\n"
@@ -215,10 +204,6 @@ async def create_offer_cmd(message: Message):
     if not connection or not connection["is_enabled"] or not connection["can_reply"]:
         await message.answer("Сначала подключи Secretary Mode и выдай право отвечать. Статус: /business")
         return
-    if not settings.bot_public_username:
-        await message.answer("Укажи BOT_PUBLIC_USERNAME в .env — он нужен для кнопок принятия и отказа.")
-        return
-
     seller = await db.get_business_chat_by_username(message.from_user.id, parts[3])
     if not seller:
         await message.answer(
@@ -259,29 +244,28 @@ async def create_offer_cmd(message: Message):
 async def deliver_offer(message: Message, offer_id: int, seller_chat_id: int, connection_id: str):
     offer = await db.get_offer(offer_id)
     try:
-        await message.bot.send_message(
+        sent = await message.bot.send_message(
             chat_id=seller_chat_id,
             text=offer_text(offer, "Покупатель отправил оффер"),
-            reply_markup=seller_decision(offer_id, settings.bot_public_username),
+            reply_markup=seller_decision(offer_id),
             disable_web_page_preview=True,
             business_connection_id=connection_id,
         )
+        await db.save_offer_message(offer_id, sent.message_id)
     except TelegramAPIError as exc:
         logging.exception("Business offer delivery failed for offer %s", offer_id)
-        # Keep the offer pending so the owner can correct Business settings and retry.
         await message.answer(
             "Telegram не принял отправку оффера. Заявка оставлена ожидающей, "
-            "а не отменена.\n\n"
-            f"Точная ошибка Telegram: <code>{escape(str(exc))}</code>\n\n"
-            "Проверьте, что Business-подключение включено, у бота есть право "
-            "отвечать, а чат продавца доступен этому подключению. "
-            "Пришлите точный текст ошибки, если нужна дальнейшая диагностика."
+            "а не отменена.\\n\\n"
+            f"Точная ошибка Telegram: <code>{escape(str(exc))}</code>\\n\\n"
+            "Проверьте Business-подключение и доступность личного чата. "
+            "Не повторяйте отправку многократно при ограничении Telegram."
         )
         return
 
     await message.answer(
-        f"Оффер №{offer_id} отправлен продавцу от имени твоего Telegram-аккаунта. "
-        f"Получатель: @{escape(offer['recipient_username'])}."
+        f"Оффер №{offer_id} отправлен в личный чат продавца. "
+        "Принятие или отказ обновят это же сообщение в чате."
     )
 
 
@@ -356,74 +340,6 @@ async def choose_offer_recipient(callback: CallbackQuery):
         f"Получатель выбран для оффера №{offer_id}. Отправляю продавцу…"
     )
     await deliver_offer(callback.message, offer_id, offer["seller_chat_id"], offer["business_connection_id"])
-
-
-async def process_seller_decision(message: Message, action: str, offer_id: int):
-    offer = await db.get_offer(offer_id)
-    if not offer or offer["seller_user_id"] != message.from_user.id:
-        await message.answer("Это предложение адресовано не вам.")
-        return
-
-    if action == "accept":
-        ok = await db.change_status(
-            offer_id, message.from_user.id, ("pending",), "accepted", "seller_accepted"
-        )
-    elif action == "decline":
-        ok = await db.change_status(
-            offer_id, message.from_user.id, ("pending",), "declined", "seller_declined"
-        )
-    else:
-        await message.answer("Неизвестное действие.")
-        return
-
-    if not ok:
-        await message.answer("Предложение уже обработано.")
-        return
-
-    updated_offer = await db.get_offer(offer_id)
-    if action == "accept":
-        await message.answer(
-            (
-                f"<b>Оффер №{offer_id} принят</b>\n\n"
-                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\n"
-                f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
-                f"(@{escape(updated_offer['recipient_username'])})\n\n"
-                "<b>Как передать подарок</b>\n"
-                "1. Нажмите «Открыть подарок в Telegram».\n"
-                "2. На странице подарка откройте меню (⋯).\n"
-                "3. Выберите «Передать» или «Передать другому».\n"
-                "4. Выберите получателя: <b>"
-                f"@{escape(updated_offer['recipient_username'])}</b>.\n"
-                "5. Проверьте получателя и подтвердите передачу в самом Telegram.\n\n"
-                "Если пункта передачи нет, подарок пока нельзя передать: проверьте ограничения и условия Telegram."
-            ),
-            reply_markup=transfer_keyboard(updated_offer["gift_url"]),
-            disable_web_page_preview=True,
-        )
-    else:
-        await message.answer(f"Вы отказались от оффера №{offer_id}.")
-
-    try:
-        await message.bot.send_message(
-            updated_offer["buyer_id"],
-            f"Продавец обновил статус оффера №{offer_id}: {updated_offer['status']}.",
-        )
-    except TelegramBadRequest:
-        pass
-
-    for admin_id in settings.admins:
-        try:
-            await message.bot.send_message(
-                admin_id,
-                offer_text(
-                    updated_offer,
-                    f"Оффер №{offer_id}: {updated_offer['status']}",
-                ),
-                reply_markup=admin_actions(offer_id, updated_offer["status"]),
-                disable_web_page_preview=True,
-            )
-        except TelegramBadRequest:
-            pass
 
 
 @router.message(Command("admin"))
