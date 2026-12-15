@@ -5,7 +5,6 @@ class Settings(BaseSettings):
     bot_token: str
     admin_ids: str = ""
     database_path: str = "data/gift_offers.sqlite3"
-    bot_public_username: str = ""
     api_id: int = 0
     api_hash: str = ""
     log_level: str = "INFO"
