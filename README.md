@@ -7,7 +7,7 @@ Telegram bot for coordinating gift offers through Telegram Business (Secretary M
 - Buyers connect the bot to their Telegram Business account using Telegram settings.
 - The bot records incoming private chats that are visible through the buyer's Business connection.
 - /bg gift-link stars @seller sends the offer on behalf of the buyer's connected Telegram account, with Accept / Decline buttons.
-- The seller's button press is processed by the bot; the buyer receives a status notification.
+- The offer contains Accept / Decline URL buttons. Tapping one opens the bot chat with a one-time-style offer action link; the seller must start the bot if they have not used it before. The bot checks the Telegram user ID against the intended seller before changing the status.
 - After acceptance, the seller receives a follow-up message on behalf of the buyer with the gift link.
 - Moderators can verify receipt and manually record a Stars payout.
 
@@ -15,11 +15,11 @@ Telegram bot for coordinating gift offers through Telegram Business (Secretary M
 1. Enable Business Mode for the bot in @BotFather.
 2. In Telegram, open Settings → Telegram Business → Chatbots and connect this bot.
 3. Grant permission to reply and include the seller's private chat in the allowed chats.
-4. The bot can send only to a chat it has actually observed through that Business connection. Telegram also restricts replies to private chats with recent incoming activity (24 hours).
+4. The bot can send only to a chat it has actually observed through that Business connection. Telegram restricts replies to eligible private chats with recent incoming activity (24 hours).
 5. The seller does not need to start this bot. However, the seller must have an existing private chat with the buyer's connected account and the chat must be available to the Business bot.
 6. Run /business in the bot chat to check the latest connection and reply permission.
 
-The bot uses only the official Telegram Business Bot API. It does not collect login codes, passwords, session files, or device data. Connecting or disconnecting the bot is controlled by the account owner in Telegram.
+The bot uses the official Telegram Business Bot API for sending messages on behalf of the connected account. The accept/decline buttons use Telegram deep links because Bot API does not expose the separate MTProto business callback update as a normal Bot API callback query. Tapping a button opens the bot chat to process the action. The project does not collect login codes, passwords, session files, or device data. Connecting or disconnecting the bot is controlled by the account owner in Telegram.
 
 ## Gift transfer and Stars
 The offer is a custom message, not Telegram's native Gift Purchase Offer. Accepting it does not transfer a gift or pay Stars automatically. The seller opens the gift in Telegram and completes any supported transfer manually. A moderator must independently verify receipt and record any Stars payout. The recipient username is a user-provided destination label, not proof of account ownership.
