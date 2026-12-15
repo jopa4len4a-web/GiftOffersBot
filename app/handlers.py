@@ -20,15 +20,11 @@ def is_admin(user_id: int) -> bool:
 
 def offer_text(offer, heading: str = "Предложение обмена") -> str:
     return (
-        f"<b>{heading} №{offer['id']}</b>
-
-"
+        f"<b>{heading} №{offer['id']}</b>\n\n"
         f"Подарок: <a href=\"{offer['gift_url']}\">открыть в Telegram</a>\n"
         f"Вознаграждение: <b>{offer['stars']} Stars</b>\n"
         f"Получатель подарка: <b>{escape(offer['recipient_label'])}</b> "
-        f"(@{escape(offer['recipient_username'])})
-
-"
+        f"(@{escape(offer['recipient_username'])})\n\n"
         "Важно: это предложение от пользователя, а не системное уведомление Telegram. "
         "Передача подарка и выплата выполняются отдельно. Не передавайте коды входа или пароли."
     )
