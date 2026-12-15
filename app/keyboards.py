@@ -1,0 +1,39 @@
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+
+def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text="Создать оффер", callback_data="menu:create")],
+        [InlineKeyboardButton(text="Аккаунты-получатели", callback_data="menu:accounts")],
+        [InlineKeyboardButton(text="Мои заявки", callback_data="menu:offers")],
+    ]
+    if is_admin:
+        rows.append([InlineKeyboardButton(text="Модерация", callback_data="admin:queue")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def seller_decision(offer_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Согласиться", callback_data=f"offer:accept:{offer_id}"),
+        InlineKeyboardButton(text="Отказаться", callback_data=f"offer:decline:{offer_id}"),
+    ]])
+
+
+def account_picker(accounts, prefix: str = "account:choose:") -> InlineKeyboardMarkup:
+    rows = []
+    for account in accounts:
+        suffix = " ✓" if account["is_default"] else ""
+        rows.append([InlineKeyboardButton(
+            text=f"{account['label']} (@{account['username']}){suffix}",
+            callback_data=f"{prefix}{account['id']}",
+        )])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else InlineKeyboardMarkup(inline_keyboard=[])
+
+
+def admin_actions(offer_id: int, status: str) -> InlineKeyboardMarkup:
+    rows = []
+    if status == "accepted":
+        rows.append([InlineKeyboardButton(text="Подтвердить получение", callback_data=f"admin:received:{offer_id}")])
+    elif status == "received":
+        rows.append([InlineKeyboardButton(text="Отметить выплату Stars", callback_data=f"admin:paid:{offer_id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else InlineKeyboardMarkup(inline_keyboard=[])
