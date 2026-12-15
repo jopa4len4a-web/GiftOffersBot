@@ -100,6 +100,16 @@ async def start(message: Message):
         message.from_user.username,
         message.from_user.first_name,
     )
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) == 2:
+        payload = parts[1].strip()
+        match = re.fullmatch(r"offer_(accept|decline)_(\\d+)", payload)
+        if match:
+            await process_seller_decision(
+                message, match.group(1), int(match.group(2))
+            )
+            return
+
     await message.answer(
         "Привет. Здесь можно согласовать предложение по Telegram-подарку "
         "и отслеживать его статус.\n\n"
@@ -204,6 +214,9 @@ async def create_offer_cmd(message: Message):
     if not connection or not connection["is_enabled"] or not connection["can_reply"]:
         await message.answer("Сначала подключи Secretary Mode и выдай право отвечать. Статус: /business")
         return
+    if not settings.bot_public_username:
+        await message.answer("Укажи BOT_PUBLIC_USERNAME в .env — он нужен для кнопок принятия и отказа.")
+        return
 
     seller = await db.get_business_chat_by_username(message.from_user.id, parts[3])
     if not seller:
@@ -248,7 +261,7 @@ async def deliver_offer(message: Message, offer_id: int, seller_chat_id: int, co
         await message.bot.send_message(
             chat_id=seller_chat_id,
             text=offer_text(offer, "Покупатель отправил оффер"),
-            reply_markup=seller_decision(offer_id),
+            reply_markup=seller_decision(offer_id, settings.bot_public_username),
             disable_web_page_preview=True,
             business_connection_id=connection_id,
         )
@@ -342,87 +355,55 @@ async def choose_offer_recipient(callback: CallbackQuery):
     await deliver_offer(callback.message, offer_id, offer["seller_chat_id"], offer["business_connection_id"])
 
 
-@router.callback_query(F.data.startswith("offer:"))
-async def seller_decision_callback(callback: CallbackQuery):
-    _, action, raw_id = callback.data.split(":")
-    offer_id = int(raw_id)
+async def process_seller_decision(message: Message, action: str, offer_id: int):
     offer = await db.get_offer(offer_id)
-    if (
-        not offer
-        or offer["seller_user_id"] != callback.from_user.id
-        or not callback.message
-        or callback.message.chat.id != offer["seller_chat_id"]
-        or callback.message.business_connection_id != offer["business_connection_id"]
-    ):
-        await callback.answer("Это предложение адресовано не вам.", show_alert=True)
+    if not offer or offer["seller_user_id"] != message.from_user.id:
+        await message.answer("Это предложение адресовано не вам.")
         return
 
     if action == "accept":
         ok = await db.change_status(
-            offer_id,
-            callback.from_user.id,
-            ("pending",),
-            "accepted",
-            "seller_accepted",
-        )
-        result = (
-            "Вы приняли предложение. Откройте подарок в Telegram и выполните "
-            "передачу выбранному получателю вручную."
+            offer_id, message.from_user.id, ("pending",), "accepted", "seller_accepted"
         )
     elif action == "decline":
         ok = await db.change_status(
-            offer_id,
-            callback.from_user.id,
-            ("pending",),
-            "declined",
-            "seller_declined",
+            offer_id, message.from_user.id, ("pending",), "declined", "seller_declined"
         )
-        result = "Вы отказались от предложения."
     else:
-        await callback.answer("Неизвестное действие.", show_alert=True)
+        await message.answer("Неизвестное действие.")
         return
 
-    await callback.answer(
-        result if ok else "Предложение уже обработано.",
-        show_alert=True,
-    )
     if not ok:
+        await message.answer("Предложение уже обработано.")
         return
 
-    await callback.bot.edit_message_reply_markup(
-        chat_id=offer["seller_chat_id"],
-        message_id=callback.message.message_id,
-        business_connection_id=offer["business_connection_id"],
-        reply_markup=None,
-    )
     updated_offer = await db.get_offer(offer_id)
+    if action == "accept":
+        await message.answer(
+            (
+                f"<b>Оффер №{offer_id} принят</b>\\n\\n"
+                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\\n"
+                f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
+                f"(@{escape(updated_offer['recipient_username'])})\\n\\n"
+                "Откройте страницу подарка и выполните передачу вручную в Telegram."
+            ),
+            reply_markup=transfer_keyboard(updated_offer["gift_url"]),
+            disable_web_page_preview=True,
+        )
+    else:
+        await message.answer(f"Вы отказались от оффера №{offer_id}.")
 
     try:
-        await callback.bot.send_message(
+        await message.bot.send_message(
             updated_offer["buyer_id"],
             f"Продавец обновил статус оффера №{offer_id}: {updated_offer['status']}.",
         )
     except TelegramBadRequest:
         pass
 
-    if action == "accept":
-        await callback.bot.send_message(
-            chat_id=updated_offer["seller_chat_id"],
-            text=(
-                f"<b>Оффер №{offer_id} принят</b>\n\n"
-                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\n"
-                f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
-                f"(@{escape(updated_offer['recipient_username'])})\n\n"
-                "Передача выполняется вручную в Telegram."
-            ),
-            reply_markup=transfer_keyboard(updated_offer["gift_url"]),
-            disable_web_page_preview=True,
-            business_connection_id=updated_offer["business_connection_id"],
-        )
-
     for admin_id in settings.admins:
         try:
-            await callback.bot.send_message(
+            await message.bot.send_message(
                 admin_id,
                 offer_text(
                     updated_offer,
