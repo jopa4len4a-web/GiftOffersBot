@@ -48,3 +48,9 @@ def offer_recipient_picker(offer_id: int, accounts) -> InlineKeyboardMarkup:
             callback_data=f"offerrecipient:{offer_id}:{account['id']}",
         )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def transfer_keyboard(gift_url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Открыть подарок в Telegram", url=gift_url)
+    ]])
