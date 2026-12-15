@@ -12,6 +12,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: python -m compileall -q app
-      - run: BOT_TOKEN=123456:placeholder python -c "import app.handlers"
+      - run: BOT_TOKEN=123456:placeholder python -c "import app.handlers"\n      - run: BOT_TOKEN=123456:placeholder pytest -q
