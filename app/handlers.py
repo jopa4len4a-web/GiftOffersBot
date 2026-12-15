@@ -118,6 +118,7 @@ async def help_cmd(message: Message):
         "/addaccount @username Название — добавить аккаунт\n"
         "/delaccount ID — удалить аккаунт\n"
         "/admin — очередь модерации\n"
+        "/business — статус Secretary Mode\n"
         "/cancel ID — отменить неоплаченную заявку (модератор)\n\n"
         "Для отправки офферов от имени твоего аккаунта подключи Secretary Mode и проверь /business. "
         "Оффер можно отправить только в доступный чат с недавним входящим сообщением."
@@ -259,7 +260,7 @@ async def deliver_offer(message: Message, offer_id: int, seller_chat_id: int, co
             "cancelled",
             "delivery_failed",
         )
-        await message.answer("Не удалось доставить оффер продавцу. Заявка отменена.")
+        await message.answer("Telegram отклонил отправку через Business connection. Проверь подключение, право отвечать и активность чата. Заявка отменена.")
         return
 
     await message.answer(
