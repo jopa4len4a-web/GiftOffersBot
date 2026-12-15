@@ -161,6 +161,29 @@ async def get_offer(offer_id: int):
         return await cur.fetchone()
 
 
+async def set_offer_recipient(offer_id: int, owner_id: int, account_id: int) -> bool:
+    async with await connect() as db:
+        cur = await db.execute(
+            """SELECT username,label FROM recipient_accounts
+            WHERE id=? AND owner_id=?""", (account_id, owner_id)
+        )
+        account = await cur.fetchone()
+        if not account:
+            return False
+        cur = await db.execute(
+            """UPDATE offers SET recipient_username=?, recipient_label=?, status='pending',
+            updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='draft'""",
+            (account["username"], account["label"], offer_id, owner_id),
+        )
+        if cur.rowcount:
+            await db.execute(
+                "INSERT INTO offer_events(offer_id,actor_id,event,details) VALUES(?,?,?,?)",
+                (offer_id, owner_id, "recipient_selected", account["username"]),
+            )
+        await db.commit()
+        return cur.rowcount > 0
+
+
 async def change_status(offer_id: int, actor_id: int, expected: tuple[str, ...],
                         target: str, event: str, note: str | None = None) -> bool:
     placeholders = ",".join("?" for _ in expected)
