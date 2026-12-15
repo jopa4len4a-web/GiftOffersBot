@@ -42,7 +42,7 @@ The first saved recipient account becomes the default. Choose a different accoun
 
 ## Moderator commands
 - `/admin` — open the moderation queue.
-- `/done ID` — mark an offer completed after independently verifying receipt and payout.
+- `/done ID` — mark an offer completed after independently verifying receipt and payout.\n- `/cancel ID` — cancel an unpaid offer.
 - `/received ID` — record verified gift receipt.
 - `/paid ID` — record manually completed Stars payout.
 
@@ -50,7 +50,7 @@ Set `ADMIN_IDS` to numeric Telegram user IDs. Never commit `.env` or bot tokens.
 
 ## State flow
 `pending → accepted → received → paid`
-Seller can decline a pending offer. Moderators can cancel an offer. All state changes are recorded with timestamps.
+Seller can decline a pending offer. Moderators can cancel an unpaid offer with `/cancel ID`. Draft offers require the buyer to choose a recipient before delivery. All state changes are recorded with timestamps.
 
 ## Production checklist
 - Use a private repository if configuration or operational details should not be public.
