@@ -111,6 +111,15 @@ async def save_business_connection(owner_id: int, connection_id: str,
         await db.commit()
 
 
+async def get_business_owner_by_connection(connection_id: str):
+    async with connect() as db:
+        cur = await db.execute(
+            "SELECT owner_id FROM business_connections WHERE connection_id=? AND is_enabled=1",
+            (connection_id,),
+        )
+        return await cur.fetchone()
+
+
 async def get_business_connection(owner_id: int):
     async with connect() as db:
         cur = await db.execute(
