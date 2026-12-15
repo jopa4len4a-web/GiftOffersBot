@@ -1,0 +1,281 @@
+import re
+from aiogram import Router, F
+from aiogram.filters import Command, CommandStart
+from aiogram.types import Message, CallbackQuery
+from aiogram.exceptions import TelegramBadRequest
+
+from app.config import settings
+from app import db
+from app.keyboards import main_menu, seller_decision, account_picker, admin_actions
+
+router = Router()
+GIFT_RE = re.compile(r"^https?://t\.me/nft/[A-Za-z0-9_-]+/?$")
+USERNAME_RE = re.compile(r"^@[A-Za-z0-9_]{5,32}$")
+
+
+def is_admin(user_id: int) -> bool:
+    return user_id in settings.admins
+
+
+def offer_text(offer, heading: str = "Предложение обмена") -> str:
+    return (
+        f"<b>{heading} №{offer['id']}</b>\n\n"
+        f"Подарок: <a href=\"{offer['gift_url']}\">открыть в Telegram</a>\n"
+        f"Вознаграждение: <b>{offer['stars']} Stars</b>\n"
+        f"Получатель подарка: <b>{offer['recipient_label']}</b> "
+        f"(@{offer['recipient_username']})\n\n"
+        "Важно: это предложение от пользователя, а не системное уведомление Telegram. "
+        "Передача подарка и выплата выполняются отдельно. Не передавайте коды входа или пароли."
+    )
+
+
+@router.message(CommandStart())
+async def start(message: Message):
+    await db.upsert_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
+    await message.answer(
+        "Привет. Здесь можно согласовать предложение по Telegram-подарку и отслеживать его статус.\n\n"
+        "Для начала добавь аккаунт-получатель командой /addaccount @username Название.",
+        reply_markup=main_menu(is_admin(message.from_user.id)),
+    )
+
+
+@router.message(Command("help"))
+async def help_cmd(message: Message):
+    await message.answer(
+        "<b>Команды</b>\n"
+        "/bg ссылка Stars @продавец — создать оффер\n"
+        "/accounts — список аккаунтов-получателей\n"
+        "/addaccount @username Название — добавить аккаунт\n"
+        "/delaccount ID — удалить аккаунт\n"
+        "/admin — очередь модерации (для модераторов)\n\n"
+        "Продавец должен предварительно запустить этого бота. Бот не входит в аккаунты и не переводит подарки/Stars."
+    )
+
+
+@router.message(Command("addaccount"))
+async def add_account_cmd(message: Message):
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) != 3 or not USERNAME_RE.match(parts[1]):
+        await message.answer("Формат: /addaccount @username Название")
+        return
+    await db.upsert_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
+    account_id = await db.add_account(message.from_user.id, parts[1], parts[2])
+    await message.answer(f"Аккаунт добавлен: #{account_id}. Это метка получателя; владение аккаунтом бот не проверяет.")
+
+
+@router.message(Command("accounts"))
+async def accounts_cmd(message: Message):
+    accounts = await db.list_accounts(message.from_user.id)
+    if not accounts:
+        await message.answer("Список пуст. Добавь аккаунт: /addaccount @username Название")
+        return
+    lines = ["<b>Аккаунты-получатели</b>"]
+    for a in accounts:
+        lines.append(f"#{a['id']} — {a['label']} (@{a['username']})" + (" · по умолчанию" if a["is_default"] else ""))
+    await message.answer("\n".join(lines), reply_markup=account_picker(accounts, "account:default:"))
+
+
+@router.message(Command("delaccount"))
+async def delete_account_cmd(message: Message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /delaccount ID")
+        return
+    ok = await db.delete_account(message.from_user.id, int(parts[1]))
+    await message.answer("Аккаунт удалён." if ok else "Аккаунт не найден.")
+
+
+@router.message(Command("bg"))
+async def create_offer_cmd(message: Message):
+    parts = (message.text or "").split()
+    if len(parts) != 4 or not GIFT_RE.match(parts[1]) or not parts[2].isdigit() or not USERNAME_RE.match(parts[3]):
+        await message.answer("Формат: /bg https://t.me/nft/GiftName 1500 @seller")
+        return
+    stars = int(parts[2])
+    if not 1 <= stars <= 100000:
+        await message.answer("Сумма должна быть от 1 до 100000 Stars.")
+        return
+    accounts = await db.list_accounts(message.from_user.id)
+    if not accounts:
+        await message.answer("Сначала добавь аккаунт-получатель: /addaccount @username Название")
+        return
+    seller = await db.get_user_by_username(parts[3])
+    if not seller:
+        await message.answer(
+            f"Пользователь {parts[3]} ещё не запускал этого бота. "
+            "Попроси его открыть бота и нажать /start, затем повтори команду."
+        )
+        return
+    # Default recipient is used for the command; user can change it from the account menu.
+    recipient = next((a for a in accounts if a["is_default"]), accounts[0])
+    offer_id = await db.create_offer(message.from_user.id, seller, parts[1], stars, recipient)
+    offer = await db.get_offer(offer_id)
+    try:
+        await message.bot.send_message(
+            seller["telegram_id"],
+            offer_text(offer, "Новое предложение"),
+            reply_markup=seller_decision(offer_id),
+            disable_web_page_preview=True,
+        )
+    except TelegramBadRequest:
+        await db.change_status(offer_id, message.from_user.id, ("pending",), "cancelled", "delivery_failed")
+        await message.answer("Не удалось доставить оффер продавцу. Заявка отменена.")
+        return
+    await message.answer(f"Оффер №{offer_id} отправлен продавцу. Получатель: @{recipient['username']}.")
+
+
+@router.callback_query(F.data.startswith("menu:"))
+async def menu_callbacks(callback: CallbackQuery):
+    action = callback.data.split(":")[1]
+    if action == "accounts":
+        accounts = await db.list_accounts(callback.from_user.id)
+        if not accounts:
+            await callback.message.answer("Добавь аккаунт командой /addaccount @username Название")
+        else:
+            await callback.message.answer("Выбери аккаунт по умолчанию:", reply_markup=account_picker(accounts, "account:default:"))
+    elif action == "offers":
+        offers = await db.list_user_offers(callback.from_user.id)
+        if not offers:
+            await callback.message.answer("Заявок пока нет.")
+        else:
+            await callback.message.answer("\n".join(
+                f"№{o['id']} · {o['stars']} Stars · статус: {o['status']}" for o in offers
+            ))
+    elif action == "create":
+        await callback.message.answer("Отправь команду: /bg https://t.me/nft/GiftName 1500 @seller")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("account:default:"))
+async def account_default(callback: CallbackQuery):
+    account_id = int(callback.data.rsplit(":", 1)[1])
+    ok = await db.set_default_account(callback.from_user.id, account_id)
+    await callback.answer("Аккаунт выбран." if ok else "Аккаунт не найден.", show_alert=not ok)
+    if ok:
+        await callback.message.edit_text("Аккаунт по умолчанию обновлён.")
+
+
+@router.callback_query(F.data.startswith("offer:"))
+async def seller_decision_callback(callback: CallbackQuery):
+    _, action, raw_id = callback.data.split(":")
+    offer_id = int(raw_id)
+    offer = await db.get_offer(offer_id)
+    if not offer or offer["seller_id"] != callback.from_user.id:
+        await callback.answer("Это предложение адресовано не вам.", show_alert=True)
+        return
+    if action == "accept":
+        ok = await db.change_status(offer_id, callback.from_user.id, ("pending",), "accepted", "seller_accepted")
+        text = "Вы приняли предложение. Дальнейшие шаги и проверку проводит модератор."
+    else:
+        ok = await db.change_status(offer_id, callback.from_user.id, ("pending",), "declined", "seller_declined")
+        text = "Вы отказались от предложения."
+    await callback.answer(text if ok else "Предложение уже обработано.", show_alert=True)
+    if ok:
+        await callback.message.edit_reply_markup(reply_markup=None)
+        buyer = await db.get_offer(offer_id)
+        try:
+            await callback.bot.send_message(buyer["buyer_id"], f"Продавец обновил статус оффера №{offer_id}: {buyer['status']}.")
+        except TelegramBadRequest:
+            pass
+        for admin_id in settings.admins:
+            try:
+                await callback.bot.send_message(
+                    admin_id, offer_text(buyer, f"Оффер №{offer_id}: принято"),
+                    reply_markup=admin_actions(offer_id, buyer["status"]),
+                    disable_web_page_preview=True,
+                )
+            except TelegramBadRequest:
+                pass
+
+
+@router.message(Command("admin"))
+async def admin_cmd(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("Доступ запрещён.")
+        return
+    await show_admin_queue(message)
+
+
+async def show_admin_queue(message: Message):
+    offers = await db.list_offers("accepted", 20)
+    received = await db.list_offers("received", 20)
+    offers = list(offers) + list(received)
+    if not offers:
+        await message.answer("Очередь пуста.")
+        return
+    for offer in offers:
+        await message.answer(
+            offer_text(offer, f"Модерация · статус {offer['status']}"),
+            reply_markup=admin_actions(offer["id"], offer["status"]),
+            disable_web_page_preview=True,
+        )
+
+
+@router.callback_query(F.data == "admin:queue")
+async def admin_queue_callback(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Доступ запрещён.", show_alert=True)
+        return
+    await show_admin_queue(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin:"))
+async def admin_action_callback(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Доступ запрещён.", show_alert=True)
+        return
+    _, action, raw_id = callback.data.split(":")
+    offer_id = int(raw_id)
+    if action == "received":
+        ok = await db.change_status(offer_id, callback.from_user.id, ("accepted",), "received", "moderator_verified_receipt")
+        result = "Получение отмечено. Перед выплатой ещё раз проверьте детали вручную."
+    elif action == "paid":
+        ok = await db.change_status(offer_id, callback.from_user.id, ("received",), "paid", "moderator_marked_manual_payout")
+        result = "Выплата отмечена как выполненная. Убедитесь, что Stars действительно отправлены."
+    else:
+        ok, result = False, "Неизвестное действие."
+    await callback.answer(result if ok else "Статус уже изменён или действие недоступно.", show_alert=True)
+    if ok:
+        offer = await db.get_offer(offer_id)
+        await callback.message.edit_reply_markup(reply_markup=admin_actions(offer_id, offer["status"]))
+        try:
+            await callback.bot.send_message(offer["buyer_id"], f"Оффер №{offer_id}: статус обновлён — {offer['status']}.")
+        except TelegramBadRequest:
+            pass
+        if offer["seller_id"]:
+            try:
+                await callback.bot.send_message(offer["seller_id"], f"Оффер №{offer_id}: статус обновлён — {offer['status']}.")
+            except TelegramBadRequest:
+                pass
+
+
+@router.message(Command("received"))
+async def received_cmd(message: Message):
+    await moderator_status_command(message, "received")
+
+
+@router.message(Command("paid"))
+async def paid_cmd(message: Message):
+    await moderator_status_command(message, "paid")
+
+
+@router.message(Command("done"))
+async def done_cmd(message: Message):
+    await moderator_status_command(message, "paid")
+
+
+async def moderator_status_command(message: Message, target: str):
+    if not is_admin(message.from_user.id):
+        await message.answer("Доступ запрещён.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Укажи ID заявки.")
+        return
+    offer_id = int(parts[1])
+    if target == "received":
+        ok = await db.change_status(offer_id, message.from_user.id, ("accepted",), "received", "moderator_verified_receipt")
+    else:
+        ok = await db.change_status(offer_id, message.from_user.id, ("received",), "paid", "moderator_marked_manual_payout")
+    await message.answer("Статус обновлён." if ok else "Заявка не найдена или имеет неподходящий статус.")
