@@ -14,6 +14,7 @@ from app.keyboards import (
     main_menu,
     offer_recipient_picker,
     seller_decision,
+    transfer_keyboard,
 )
 
 router = Router()
@@ -295,7 +296,8 @@ async def seller_decision_callback(callback: CallbackQuery):
             "seller_accepted",
         )
         result = (
-            "Вы приняли предложение. Дальнейшие шаги и проверку проводит модератор."
+            "Вы приняли предложение. Откройте подарок в Telegram и выполните "
+            "передачу выбранному получателю вручную."
         )
     elif action == "decline":
         ok = await db.change_status(
@@ -327,6 +329,21 @@ async def seller_decision_callback(callback: CallbackQuery):
         )
     except TelegramBadRequest:
         pass
+
+    if action == "accept":
+        await callback.bot.send_message(
+            callback.from_user.id,
+            (
+                f"<b>Передача подарка · оффер №{offer_id}</b>\\n\\n"
+                f"Подарок: <a href=\"{updated_offer['gift_url']}\">открыть в Telegram</a>\\n"
+                f"Получатель: <b>{escape(updated_offer['recipient_label'])}</b> "
+                f"(@{escape(updated_offer['recipient_username'])})\\n\\n"
+                "Нажмите кнопку, чтобы открыть страницу подарка в Telegram. "
+                "Завершите передачу в самом Telegram. Бот не выполняет перевод автоматически."
+            ),
+            reply_markup=transfer_keyboard(updated_offer["gift_url"]),
+            disable_web_page_preview=True,
+        )
 
     for admin_id in settings.admins:
         try:
