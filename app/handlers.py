@@ -20,11 +20,15 @@ def is_admin(user_id: int) -> bool:
 
 def offer_text(offer, heading: str = "Предложение обмена") -> str:
     return (
-        f"<b>{heading} №{offer['id']}</b>\n\n"
+        f"<b>{heading} №{offer['id']}</b>
+
+"
         f"Подарок: <a href=\"{offer['gift_url']}\">открыть в Telegram</a>\n"
         f"Вознаграждение: <b>{offer['stars']} Stars</b>\n"
         f"Получатель подарка: <b>{escape(offer['recipient_label'])}</b> "
-        f"(@{escape(offer['recipient_username'])})\n\n"
+        f"(@{escape(offer['recipient_username'])})
+
+"
         "Важно: это предложение от пользователя, а не системное уведомление Telegram. "
         "Передача подарка и выплата выполняются отдельно. Не передавайте коды входа или пароли."
     )
@@ -34,7 +38,9 @@ def offer_text(offer, heading: str = "Предложение обмена") -> s
 async def start(message: Message):
     await db.upsert_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
     await message.answer(
-        "Привет. Здесь можно согласовать предложение по Telegram-подарку и отслеживать его статус.\n\n"
+        "Привет. Здесь можно согласовать предложение по Telegram-подарку и отслеживать его статус.
+
+"
         "Для начала добавь аккаунт-получатель командой /addaccount @username Название.",
         reply_markup=main_menu(is_admin(message.from_user.id)),
     )
@@ -48,7 +54,9 @@ async def help_cmd(message: Message):
         "/accounts — список аккаунтов-получателей\n"
         "/addaccount @username Название — добавить аккаунт\n"
         "/delaccount ID — удалить аккаунт\n"
-        "/admin — очередь модерации (для модераторов)\n\n"
+        "/admin — очередь модерации (для модераторов)
+
+"
         "Продавец должен предварительно запустить этого бота. Бот не входит в аккаунты и не переводит подарки/Stars."
     )
 
@@ -281,7 +289,9 @@ async def moderator_status_command(message: Message, target: str):
         ok = await db.change_status(offer_id, message.from_user.id, ("received",), "paid", "moderator_marked_manual_payout")
     await message.answer("Статус обновлён." if ok else "Заявка не найдена или имеет неподходящий статус.")
 
-\n\nasync def deliver_offer(message: Message, offer_id: int, seller_id: int):
+
+
+async def deliver_offer(message: Message, offer_id: int, seller_id: int):
     offer = await db.get_offer(offer_id)
     try:
         await message.bot.send_message(
