@@ -117,11 +117,20 @@ class BusinessCallbackService:
             query=request,
         )
 
-        sender = await self.client._borrow_exported_sender(dc_id)
+        # ExportAuthorizationRequest rejects exporting to the DC the client
+        # is already connected to. Reuse the primary sender in that case.
+        current_dc_id = getattr(self.client.session, "dc_id", None)
+        borrowed_sender = dc_id != current_dc_id
+        sender = (
+            await self.client._borrow_exported_sender(dc_id)
+            if borrowed_sender
+            else self.client._sender
+        )
         try:
             await self.client._call(sender, wrapped)
         finally:
-            await self.client._return_exported_sender(sender)
+            if borrowed_sender:
+                await self.client._return_exported_sender(sender)
 
     async def _answer(self, query_id: int, message: str, alert: bool = False) -> None:
         await self.client(
