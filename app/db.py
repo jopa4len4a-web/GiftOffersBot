@@ -45,6 +45,23 @@ CREATE TABLE IF NOT EXISTS offers (
 CREATE INDEX IF NOT EXISTS idx_offers_buyer ON offers(buyer_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_offers_seller ON offers(seller_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status, created_at DESC);
+CREATE TABLE IF NOT EXISTS business_connections (
+    owner_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL,
+    is_enabled INTEGER NOT NULL DEFAULT 0,
+    can_reply INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS business_chats (
+    owner_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER,
+    username TEXT,
+    last_incoming_at INTEGER NOT NULL,
+    PRIMARY KEY(owner_id, chat_id)
+);
+CREATE INDEX IF NOT EXISTS idx_business_chats_username
+ON business_chats(owner_id, username, last_incoming_at DESC);
 CREATE TABLE IF NOT EXISTS offer_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     offer_id INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
