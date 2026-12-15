@@ -16,7 +16,7 @@ Telegram bot for coordinating gift offers through Telegram Business (Secretary M
 2. In Telegram, open Settings → Telegram Business → Chatbots and connect this bot.
 3. Grant permission to reply and include the seller's private chat in the allowed chats.
 4. The bot can send only to a chat it has actually observed through that Business connection. Telegram restricts replies to eligible private chats with recent incoming activity (24 hours).
-5. The seller does not need to start this bot. However, the seller must have an existing private chat with the buyer's connected account and the chat must be available to the Business bot.
+5. The seller does not need to start this bot before receiving the offer. When tapping Accept or Decline for the first time, Telegram opens the bot chat and the seller must press Start to submit the deep-link action. The seller must also have an existing private chat with the buyer's connected account, available to the Business bot.
 6. Run /business in the bot chat to check the latest connection and reply permission.
 
 The bot uses the official Telegram Business Bot API for sending messages on behalf of the connected account. The accept/decline buttons use Telegram deep links because Bot API does not expose the separate MTProto business callback update as a normal Bot API callback query. Tapping a button opens the bot chat to process the action. The project does not collect login codes, passwords, session files, or device data. Connecting or disconnecting the bot is controlled by the account owner in Telegram.
@@ -28,7 +28,7 @@ The offer is a custom message, not Telegram's native Gift Purchase Offer. Accept
 1. Create a bot with BotFather and copy its token.
 2. Enable Business Mode for the bot in @BotFather.
 3. Copy .env.example to .env.
-4. Set BOT_TOKEN and comma-separated numeric ADMIN_IDS.
+4. Set BOT_TOKEN, BOT_PUBLIC_USERNAME (without @), and comma-separated numeric ADMIN_IDS.
 5. Install dependencies: pip install -r requirements.txt.
 6. Start: python -m app.
 
