@@ -10,15 +10,15 @@ from app.keyboards import admin_actions
 
 
 log = logging.getLogger(__name__)
-CALLBACK_RE = re.compile(rb"^offer:([ad]):(\d+)$")
+CALLBACK_RE = re.compile(rb"^offer:([ad]):(\\d+)$")
 
 
 def accepted_text(offer) -> str:
     return (
-        f"Предложение №{offer['id']} принято.\n\n"
-        f"Подарок: {offer['gift_url']}\n"
+        f"Предложение №{offer['id']} принято.\\n\\n"
+        f"Подарок: {offer['gift_url']}\\n"
         f"Получатель: @{offer['recipient_username']} "
-        f"({offer['recipient_label']})\n\n"
+        f"({offer['recipient_label']})\\n\\n"
         "Дальше продавец должен открыть подарок в Telegram и проверить, "
         "доступна ли для него передача. Само нажатие кнопки не передаёт подарок "
         "и не списывает Stars."
@@ -27,7 +27,7 @@ def accepted_text(offer) -> str:
 
 def declined_text(offer) -> str:
     return (
-        f"Предложение №{offer['id']} отклонено продавцом.\n"
+        f"Предложение №{offer['id']} отклонено продавцом.\\n"
         "Дальнейшие действия по этой заявке не выполняются."
     )
 
@@ -75,23 +75,35 @@ class BusinessCallbackService:
         dc_id = await self._connection_dc(connection_id)
         peer = await self.client.get_input_entity(update.message.peer_id)
 
+        markup = None
         if action == "a":
             text = accepted_text(offer)
-            markup = types.ReplyInlineMarkup(
-                rows=[
-                    types.KeyboardButtonRow(
-                        buttons=[
-                            types.KeyboardButtonUrl(
-                                text="Открыть подарок в Telegram",
-                                url=offer["gift_url"],
-                            )
-                        ]
-                    )
-                ]
-            )
+            # Some deployed Telethon builds do not expose this TL constructor.
+            # Keep the offer update reliable and leave the gift URL clickable
+            # in the message body when an inline URL button cannot be built.
+            url_button_type = getattr(types, "KeyboardButtonUrl", None)
+            if url_button_type is not None:
+                markup = types.ReplyInlineMarkup(
+                    rows=[
+                        types.KeyboardButtonRow(
+                            buttons=[
+                                url_button_type(
+                                    text="Открыть подарок в Telegram",
+                                    url=offer["gift_url"],
+                                )
+                            ]
+                        )
+                    ]
+                )
+            else:
+                text += f"\\n\\nОткрыть подарок в Telegram: {offer['gift_url']}"
+                log.warning(
+                    "Telethon has no KeyboardButtonUrl constructor; "
+                    "using a clickable gift URL in the message text for offer %s",
+                    offer["id"],
+                )
         else:
             text = declined_text(offer)
-            markup = types.ReplyInlineMarkup(rows=[])
 
         request = functions.messages.EditMessageRequest(
             peer=peer,
@@ -185,8 +197,8 @@ class BusinessCallbackService:
                     await self.bot.send_message(
                         admin_id,
                         (
-                            f"<b>Оффер №{offer_id}: {escape(target)}</b>\n\n"
-                            f"Stars: <b>{offer['stars']}</b>\n"
+                            f"<b>Оффер №{offer_id}: {escape(target)}</b>\\n\\n"
+                            f"Stars: <b>{offer['stars']}</b>\\n"
                             f"Продавец: <code>{offer['seller_user_id']}</code>"
                         ),
                         reply_markup=admin_actions(offer_id, target),
