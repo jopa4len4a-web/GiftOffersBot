@@ -6,7 +6,7 @@ Telegram bot for transparent gift-offer coordination with manual moderation.
 - Registers users who start the bot.
 - Accepts offers in the format `/bg https://t.me/nft/SomeGift 1500 @seller`.
 - Lets a buyer maintain recipient-account labels and choose a recipient for each offer.
-- Sends the seller an offer with Accept / Decline buttons **only if the seller has previously started this bot**.
+- Sends the seller a custom bot offer with Accept / Decline buttons **only if the seller has previously started this bot**. After acceptance, the bot shows a transfer step with a button opening the gift page in Telegram.
 - Tracks offer states and provides a moderator queue.
 - Requires a moderator to confirm receipt and separately mark a Stars payout as completed.
 
@@ -49,7 +49,7 @@ The first saved recipient account becomes the default. Choose a different accoun
 Set `ADMIN_IDS` to numeric Telegram user IDs. Never commit `.env` or bot tokens.
 
 ## State flow
-`pending → accepted → received → paid`
+`pending → accepted → received → paid` (acceptance opens a Telegram gift-page link for the seller; receipt and payout remain manually verified)
 Seller can decline a pending offer. Moderators can cancel an unpaid offer with `/cancel ID`. Draft offers require the buyer to choose a recipient before delivery. All state changes are recorded with timestamps.
 
 ## Production checklist
