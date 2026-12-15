@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS offers (
     buyer_id INTEGER NOT NULL REFERENCES users(telegram_id),
     seller_id INTEGER REFERENCES users(telegram_id),
     seller_username TEXT NOT NULL,
+    business_connection_id TEXT,
+    seller_chat_id INTEGER,
+    seller_user_id INTEGER,
     gift_url TEXT NOT NULL,
     stars INTEGER NOT NULL CHECK(stars > 0),
     recipient_username TEXT NOT NULL,
@@ -65,6 +68,16 @@ async def init_db() -> None:
     Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
     async with connect() as db:
         await db.executescript(SCHEMA)
+        # Safe additive migration for databases created by earlier versions.
+        cur = await db.execute("PRAGMA table_info(offers)")
+        columns = {row["name"] for row in await cur.fetchall()}
+        for name, sql_type in (
+            ("business_connection_id", "TEXT"),
+            ("seller_chat_id", "INTEGER"),
+            ("seller_user_id", "INTEGER"),
+        ):
+            if name not in columns:
+                await db.execute(f"ALTER TABLE offers ADD COLUMN {name} {sql_type}")
         await db.commit()
 
 
@@ -82,6 +95,54 @@ async def upsert_user(telegram_id: int, username: str | None, first_name: str | 
 async def get_user_by_username(username: str):
     async with connect() as db:
         cur = await db.execute("SELECT * FROM users WHERE lower(username)=?", (username.lstrip("@").lower(),))
+        return await cur.fetchone()
+
+
+async def save_business_connection(owner_id: int, connection_id: str,
+                                   is_enabled: bool, can_reply: bool) -> None:
+    async with connect() as db:
+        await db.execute(
+            """INSERT INTO business_connections(owner_id,connection_id,is_enabled,can_reply)
+            VALUES(?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET
+            connection_id=excluded.connection_id,is_enabled=excluded.is_enabled,
+            can_reply=excluded.can_reply,updated_at=CURRENT_TIMESTAMP""",
+            (owner_id, connection_id, int(is_enabled), int(can_reply)),
+        )
+        await db.commit()
+
+
+async def get_business_connection(owner_id: int):
+    async with connect() as db:
+        cur = await db.execute(
+            "SELECT * FROM business_connections WHERE owner_id=?", (owner_id,)
+        )
+        return await cur.fetchone()
+
+
+async def save_business_chat(owner_id: int, chat_id: int, user_id: int,
+                             username: str | None, last_incoming_at: int) -> None:
+    async with connect() as db:
+        await db.execute(
+            """INSERT INTO business_chats(owner_id,chat_id,user_id,username,last_incoming_at)
+            VALUES(?,?,?,?,?) ON CONFLICT(owner_id,chat_id) DO UPDATE SET
+            user_id=excluded.user_id,username=COALESCE(excluded.username,business_chats.username),
+            last_incoming_at=MAX(business_chats.last_incoming_at,excluded.last_incoming_at)""",
+            (owner_id, chat_id, user_id, username.lower() if username else None,
+             last_incoming_at),
+        )
+        await db.commit()
+
+
+async def get_business_chat_by_username(owner_id: int, username: str):
+    async with connect() as db:
+        cur = await db.execute(
+            """SELECT c.chat_id,c.user_id,c.username,b.connection_id
+            FROM business_chats c JOIN business_connections b ON b.owner_id=c.owner_id
+            WHERE c.owner_id=? AND lower(c.username)=? AND b.is_enabled=1
+            AND b.can_reply=1 AND c.last_incoming_at>=?
+            ORDER BY c.last_incoming_at DESC LIMIT 1""",
+            (owner_id, username.lstrip("@").lower(), int(__import__("time").time()) - 86400),
+        )
         return await cur.fetchone()
 
 
@@ -141,11 +202,12 @@ async def set_default_account(owner_id: int, account_id: int) -> bool:
 async def create_offer(buyer_id: int, seller, gift_url: str, stars: int, recipient) -> int:
     async with connect() as db:
         cur = await db.execute(
-            """INSERT INTO offers(buyer_id,seller_id,seller_username,gift_url,stars,
-            recipient_username,recipient_label) VALUES(?,?,?,?,?,?,?)""",
-            (buyer_id, seller["telegram_id"] if seller else None,
-             seller["username"] if seller else "", gift_url, stars,
-             recipient["username"], recipient["label"]),
+            """INSERT INTO offers(buyer_id,seller_id,seller_username,business_connection_id,
+            seller_chat_id,seller_user_id,gift_url,stars,recipient_username,recipient_label)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (buyer_id, seller["user_id"], seller["username"],
+             seller["connection_id"], seller["chat_id"], seller["user_id"],
+             gift_url, stars, recipient["username"], recipient["label"]),
         )
         offer_id = cur.lastrowid
         await db.execute(
