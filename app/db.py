@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS offers (
     business_connection_id TEXT,
     seller_chat_id INTEGER,
     seller_user_id INTEGER,
+    seller_message_id INTEGER,
     gift_url TEXT NOT NULL,
     stars INTEGER NOT NULL CHECK(stars > 0),
     recipient_username TEXT NOT NULL,
@@ -92,6 +93,7 @@ async def init_db() -> None:
             ("business_connection_id", "TEXT"),
             ("seller_chat_id", "INTEGER"),
             ("seller_user_id", "INTEGER"),
+            ("seller_message_id", "INTEGER"),
         ):
             if name not in columns:
                 await db.execute(f"ALTER TABLE offers ADD COLUMN {name} {sql_type}")
@@ -295,6 +297,15 @@ async def change_status(offer_id: int, actor_id: int, expected: tuple[str, ...],
             )
         await db.commit()
         return changed
+
+
+async def save_offer_message(offer_id: int, message_id: int) -> None:
+    async with connect() as db:
+        await db.execute(
+            "UPDATE offers SET seller_message_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (message_id, offer_id),
+        )
+        await db.commit()
 
 
 async def list_offers(status: str | None = None, limit: int = 20):
