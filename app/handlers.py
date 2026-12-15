@@ -1,8 +1,9 @@
+import logging
 import re
 from html import escape
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, Message
 
@@ -265,15 +266,17 @@ async def deliver_offer(message: Message, offer_id: int, seller_chat_id: int, co
             disable_web_page_preview=True,
             business_connection_id=connection_id,
         )
-    except TelegramBadRequest:
-        await db.change_status(
-            offer_id,
-            offer["buyer_id"],
-            ("pending",),
-            "cancelled",
-            "delivery_failed",
+    except TelegramAPIError as exc:
+        logging.exception("Business offer delivery failed for offer %s", offer_id)
+        # Keep the offer pending so the owner can correct Business settings and retry.
+        await message.answer(
+            "Telegram не принял отправку оффера. Заявка оставлена ожидающей, "
+            "а не отменена.\n\n"
+            f"Точная ошибка Telegram: <code>{escape(str(exc))}</code>\n\n"
+            "Проверьте, что Business-подключение включено, у бота есть право "
+            "отвечать, а чат продавца доступен этому подключению. "
+            "Пришлите точный текст ошибки, если нужна дальнейшая диагностика."
         )
-        await message.answer("Telegram отклонил отправку через Business connection. Проверь подключение, право отвечать и активность чата. Заявка отменена.")
         return
 
     await message.answer(
