@@ -37,3 +37,12 @@ def admin_actions(offer_id: int, status: str) -> InlineKeyboardMarkup:
     elif status == "received":
         rows.append([InlineKeyboardButton(text="Отметить выплату Stars", callback_data=f"admin:paid:{offer_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else InlineKeyboardMarkup(inline_keyboard=[])
+
+\n\ndef offer_recipient_picker(offer_id: int, accounts) -> InlineKeyboardMarkup:
+    rows = []
+    for account in accounts:
+        rows.append([InlineKeyboardButton(
+            text=f"{account['label']} (@{account['username']})",
+            callback_data=f"offerrecipient:{offer_id}:{account['id']}",
+        )])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
