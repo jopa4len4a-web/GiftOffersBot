@@ -1,0 +1,205 @@
+import os
+from pathlib import Path
+import aiosqlite
+
+from app.config import settings
+
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS users (
+    telegram_id INTEGER PRIMARY KEY,
+    username TEXT,
+    first_name TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS recipient_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    label TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS offers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    buyer_id INTEGER NOT NULL REFERENCES users(telegram_id),
+    seller_id INTEGER REFERENCES users(telegram_id),
+    seller_username TEXT NOT NULL,
+    gift_url TEXT NOT NULL,
+    stars INTEGER NOT NULL CHECK(stars > 0),
+    recipient_username TEXT NOT NULL,
+    recipient_label TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    accepted_at TEXT,
+    received_at TEXT,
+    paid_at TEXT,
+    moderator_id INTEGER,
+    note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_offers_buyer ON offers(buyer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_offers_seller ON offers(seller_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status, created_at DESC);
+CREATE TABLE IF NOT EXISTS offer_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    actor_id INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    details TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+async def connect() -> aiosqlite.Connection:
+    db = await aiosqlite.connect(settings.database_path)
+    db.row_factory = aiosqlite.Row
+    await db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+
+async def init_db() -> None:
+    Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
+    async with await connect() as db:
+        await db.executescript(SCHEMA)
+        await db.commit()
+
+
+async def upsert_user(telegram_id: int, username: str | None, first_name: str | None) -> None:
+    async with await connect() as db:
+        await db.execute(
+            """INSERT INTO users(telegram_id, username, first_name) VALUES(?,?,?)
+            ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,
+            first_name=excluded.first_name""",
+            (telegram_id, username.lower() if username else None, first_name),
+        )
+        await db.commit()
+
+
+async def get_user_by_username(username: str):
+    async with await connect() as db:
+        cur = await db.execute("SELECT * FROM users WHERE lower(username)=?", (username.lstrip("@").lower(),))
+        return await cur.fetchone()
+
+
+async def add_account(owner_id: int, username: str, label: str) -> int:
+    async with await connect() as db:
+        cur = await db.execute("SELECT COUNT(*) AS n FROM recipient_accounts WHERE owner_id=?", (owner_id,))
+        count = (await cur.fetchone())["n"]
+        cur = await db.execute(
+            "INSERT INTO recipient_accounts(owner_id, username, label, is_default) VALUES(?,?,?,?)",
+            (owner_id, username.lstrip("@").lower(), label.strip(), int(count == 0)),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def list_accounts(owner_id: int):
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT * FROM recipient_accounts WHERE owner_id=? ORDER BY is_default DESC, id",
+            (owner_id,),
+        )
+        return await cur.fetchall()
+
+
+async def delete_account(owner_id: int, account_id: int) -> bool:
+    async with await connect() as db:
+        cur = await db.execute(
+            "DELETE FROM recipient_accounts WHERE owner_id=? AND id=?",
+            (owner_id, account_id),
+        )
+        changed = cur.rowcount > 0
+        if changed:
+            cur = await db.execute(
+                "SELECT id FROM recipient_accounts WHERE owner_id=? ORDER BY id LIMIT 1", (owner_id,)
+            )
+            first = await cur.fetchone()
+            if first:
+                await db.execute("UPDATE recipient_accounts SET is_default=0 WHERE owner_id=?", (owner_id,))
+                await db.execute("UPDATE recipient_accounts SET is_default=1 WHERE id=?", (first["id"],))
+        await db.commit()
+        return changed
+
+
+async def set_default_account(owner_id: int, account_id: int) -> bool:
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT id FROM recipient_accounts WHERE owner_id=? AND id=?", (owner_id, account_id)
+        )
+        if not await cur.fetchone():
+            return False
+        await db.execute("UPDATE recipient_accounts SET is_default=0 WHERE owner_id=?", (owner_id,))
+        await db.execute("UPDATE recipient_accounts SET is_default=1 WHERE id=?", (account_id,))
+        await db.commit()
+        return True
+
+
+async def create_offer(buyer_id: int, seller, gift_url: str, stars: int, recipient) -> int:
+    async with await connect() as db:
+        cur = await db.execute(
+            """INSERT INTO offers(buyer_id,seller_id,seller_username,gift_url,stars,
+            recipient_username,recipient_label) VALUES(?,?,?,?,?,?,?)""",
+            (buyer_id, seller["telegram_id"] if seller else None,
+             seller["username"] if seller else "", gift_url, stars,
+             recipient["username"], recipient["label"]),
+        )
+        offer_id = cur.lastrowid
+        await db.execute(
+            "INSERT INTO offer_events(offer_id,actor_id,event) VALUES(?,?,?)",
+            (offer_id, buyer_id, "created"),
+        )
+        await db.commit()
+        return offer_id
+
+
+async def get_offer(offer_id: int):
+    async with await connect() as db:
+        cur = await db.execute("SELECT * FROM offers WHERE id=?", (offer_id,))
+        return await cur.fetchone()
+
+
+async def change_status(offer_id: int, actor_id: int, expected: tuple[str, ...],
+                        target: str, event: str, note: str | None = None) -> bool:
+    placeholders = ",".join("?" for _ in expected)
+    async with await connect() as db:
+        cur = await db.execute(
+            f"""UPDATE offers SET status=?, updated_at=CURRENT_TIMESTAMP,
+            accepted_at=CASE WHEN ?='accepted' THEN CURRENT_TIMESTAMP ELSE accepted_at END,
+            received_at=CASE WHEN ?='received' THEN CURRENT_TIMESTAMP ELSE received_at END,
+            paid_at=CASE WHEN ?='paid' THEN CURRENT_TIMESTAMP ELSE paid_at END,
+            moderator_id=CASE WHEN ? IN ('received','paid','cancelled') THEN ? ELSE moderator_id END,
+            note=COALESCE(?,note)
+            WHERE id=? AND status IN ({placeholders})""",
+            (target, target, target, target, target, actor_id, note, offer_id, *expected),
+        )
+        changed = cur.rowcount > 0
+        if changed:
+            await db.execute(
+                "INSERT INTO offer_events(offer_id,actor_id,event,details) VALUES(?,?,?,?)",
+                (offer_id, actor_id, event, note),
+            )
+        await db.commit()
+        return changed
+
+
+async def list_offers(status: str | None = None, limit: int = 20):
+    async with await connect() as db:
+        if status:
+            cur = await db.execute(
+                "SELECT * FROM offers WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit)
+            )
+        else:
+            cur = await db.execute("SELECT * FROM offers ORDER BY id DESC LIMIT ?", (limit,))
+        return await cur.fetchall()
+
+
+async def list_user_offers(user_id: int, limit: int = 10):
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT * FROM offers WHERE buyer_id=? OR seller_id=? ORDER BY id DESC LIMIT ?",
+            (user_id, user_id, limit),
+        )
+        return await cur.fetchall()
